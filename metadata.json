@@ -1,0 +1,12 @@
+{
+  "name": "TriGo",
+  "description": "High-converting tricycle-hailing and logistics platform with real-time tracking.",
+  "requestFramePermissions": [
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "Real-time Tracking",
+    "Instant Booking",
+    "Logistics Management"
+  ]
+}

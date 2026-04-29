@@ -1,0 +1,68 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Common helpers
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+
+    // User Rules
+    match /users/{userId} {
+      allow get: if isSignedIn(); // Allow profile lookup
+      allow list: if false; // No blanket listing
+      allow create: if isOwner(userId) && isValidUser(incoming());
+      allow update: if isOwner(userId) && isValidUser(incoming()) && (
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'phone', 'role'])
+      );
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'role']) &&
+             data.uid == request.auth.uid &&
+             data.email is string && data.email.size() <= 256 &&
+             data.role in ['customer', 'driver'];
+    }
+
+    // Ride Rules
+    match /rides/{rideId} {
+      allow get: if isSignedIn() && (isOwner(existing().customerId) || isOwner(existing().driverId));
+      allow list: if isSignedIn() && (resource.data.customerId == request.auth.uid || resource.data.driverId == request.auth.uid);
+      allow create: if isSignedIn() && isOwner(incoming().customerId) && isValidRide(incoming());
+      allow update: if isSignedIn() && (
+        // Action: Accept ride (by driver)
+        (isOwner(incoming().driverId) && incoming().status == 'accepted' && existing().status == 'pending' &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['driverId', 'status', 'updatedAt'])) ||
+        // Action: Update status (by participant)
+        ((isOwner(existing().customerId) || isOwner(existing().driverId)) && 
+         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+      );
+    }
+
+    function isValidRide(data) {
+      return data.customerId == request.auth.uid &&
+             data.status == 'pending' &&
+             data.pickup.address is string &&
+             data.destination.address is string;
+    }
+
+    // Driver availability rules
+    match /drivers/{driverId} {
+      allow read: if isSignedIn(); // Anyone signed in can see where drivers are (for live fleet density)
+      allow write: if isOwner(driverId) && isValidDriver(incoming());
+    }
+
+    function isValidDriver(data) {
+      return data.uid == request.auth.uid &&
+             data.isOnline is bool &&
+             data.location.lat is number &&
+             data.location.lng is number;
+    }
+  }
+}
